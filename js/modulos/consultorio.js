@@ -17,9 +17,10 @@
 
    Atendimento (coleção "atendimentos"):
      { data, paciente, local, tipo, valorTabela, valor, motivoDesconto,
-       forma, recorrente, parcelas: [{ n, valor, pago, pagoEm }], nota }
-     Tudo conta no MÊS DA VENDA (bruto, repasse e imposto).
-     Parcelas não pagas aparecem como "a receber".
+       forma, recorrente, parcelas: [{ n, valor, pago, pagoEm, mes: 'AAAA-MM' }], nota }
+     Cada PARCELA conta no mês dela (bruto, repasse e imposto): o que é pago de uma
+     vez conta no mês da venda; o parcelado conta uma parte em cada mês (campo "mes"
+     da parcela). Parcelas não pagas aparecem como "a receber".
 
    Contas do mês (configuração "consultorio-AAAA-MM"):
      { pagos: { repasse: true, aluguel: true, imposto: true, 'custo:Contadora': true } }
@@ -94,14 +95,33 @@ export const doMes = (ym) => todos().filter((a) => String(a.data).slice(0, 7) ==
 export const aReceberDe = (a) => r2((a.parcelas || []).filter((p) => !p.pago).reduce((s, p) => s + (Number(p.valor) || 0), 0));
 const recebidoDe = (a) => r2((a.parcelas || []).filter((p) => p.pago).reduce((s, p) => s + (Number(p.valor) || 0), 0));
 
-/** Tudo que o painel do mês precisa. */
+/** As parcelas de uma venda (uma venda sem parcelas conta como uma parcela só). */
+export const parcelasDe = (a) => (a.parcelas?.length ? a.parcelas : [{ n: 1, valor: Number(a.valor) || 0, pago: false }]);
+
+/** Mês em que a parcela conta. As antigas, sem "mes", seguem mês a mês a partir da venda. */
+export const mesDaParcela = (a, p, i) => p.mes || somarMeses(String(a.data).slice(0, 7), i);
+
+/** As parcelas que caem num mês: [{ a, p, i, valor }], da venda mais nova para a mais antiga. */
+export function parcelasDoMes(ym) {
+  const lista = [];
+  for (const a of todos()) parcelasDe(a).forEach((p, i) => { if (mesDaParcela(a, p, i) === ym) lista.push({ a, p, i, valor: Number(p.valor) || 0 }); });
+  return lista.sort((x, y) => (y.a.data || '').localeCompare(x.a.data || '') || (y.a.criadoEm || 0) - (x.a.criadoEm || 0) || x.i - y.i);
+}
+
+/**
+ * Tudo que o painel do mês precisa.
+ * Cada PARCELA conta no mês dela: uma venda paga de uma vez conta no mês da venda;
+ * uma venda parcelada em 3 vezes conta 1/3 em cada mês.
+ */
 export function calcular(ym) {
   const R = regras(ym);
-  const L = doMes(ym);
-  const soma = (lista) => r2(lista.reduce((s, a) => s + (Number(a.valor) || 0), 0));
-  const bruto = soma(L);
-  const porLocal = LOCAIS.map((l) => ({ ...l, rotulo: l.nome, valor: soma(L.filter((a) => a.local === l.id)), qtd: L.filter((a) => a.local === l.id).length }));
-  const porTipo = TIPOS.map((t) => ({ ...t, rotulo: t.nome, valor: soma(L.filter((a) => a.tipo === t.id)), qtd: L.filter((a) => a.tipo === t.id).length }));
+  const itens = parcelasDoMes(ym);
+  const L = [...new Map(itens.map((x) => [x.a.id, x.a])).values()]; // as vendas que têm parcela neste mês
+  const soma = (lista) => r2(lista.reduce((s, x) => s + x.valor, 0));
+  const qtd = (lista) => new Set(lista.map((x) => x.a.id)).size;
+  const bruto = soma(itens);
+  const porLocal = LOCAIS.map((l) => { const it = itens.filter((x) => x.a.local === l.id); return { ...l, rotulo: l.nome, valor: soma(it), qtd: qtd(it) }; });
+  const porTipo = TIPOS.map((t) => { const it = itens.filter((x) => x.a.tipo === t.id); return { ...t, rotulo: t.nome, valor: soma(it), qtd: qtd(it) }; });
   const brutoCL = porLocal.find((l) => l.id === 'campolargo').valor;
   const brutoCWB = porLocal.find((l) => l.id === 'curitiba').valor;
 
@@ -126,10 +146,10 @@ export function calcular(ym) {
   ].filter((c) => c.valor > 0).map((c) => ({ ...c, pago: c.daFixa ? !!S.fixasPagas(ym)[c.id.slice(6)] : !!pagos[c.id] }));
 
   return {
-    ym, R, L, bruto, porLocal, porTipo, brutoCL, brutoCWB,
+    ym, R, L, itens, bruto, porLocal, porTipo, brutoCL, brutoCWB,
     repasse, aluguel, imposto, custos, totalCustos, liquido, contas,
-    aReceber: r2(L.reduce((s, a) => s + aReceberDe(a), 0)),
-    recebido: r2(L.reduce((s, a) => s + recebidoDe(a), 0)),
+    aReceber: soma(itens.filter((x) => !x.p.pago)),
+    recebido: soma(itens.filter((x) => x.p.pago)),
     atendimentos: L.length,
     metaPct: R.meta > 0 ? (bruto / R.meta) * 100 : null,
   };
@@ -147,8 +167,15 @@ export async function alternarConta(ym, id) {
 }
 
 /** Marca a próxima parcela não paga como recebida (ou desfaz, se todas estiverem pagas). */
-export async function alternarRecebido(a) {
-  const parcelas = (a.parcelas || []).map((p) => ({ ...p }));
+export async function alternarRecebido(a, indice) {
+  const parcelas = parcelasDe(a).map((p) => ({ ...p }));
+  if (indice != null && parcelas[indice]) { // uma parcela específica (a do mês que você está vendo)
+    const p = parcelas[indice];
+    p.pago = !p.pago; p.pagoEm = p.pago ? isoDia() : null;
+    await dados.salva(COL, { ...a, parcelas });
+    toast(p.pago ? (parcelas.length > 1 ? `Parcela ${p.n} recebida ✦` : 'Marcado como recebido ✦') : 'Marcado como a receber.');
+    return;
+  }
   const proxima = parcelas.find((p) => !p.pago);
   if (proxima) { proxima.pago = true; proxima.pagoEm = isoDia(); }
   else if (parcelas.length === 1) { parcelas[0].pago = false; parcelas[0].pagoEm = null; }
@@ -224,7 +251,7 @@ export function abrirAtendimento(atend = null, { data, prefill = {}, aoSalvar } 
       <div class="fld"><span class="l">Como paga</span>
         <div class="opcoes" id="a-modo">
           <button type="button" data-v="avista" aria-pressed="${!a.recorrente}">Valor inteiro</button>
-          <button type="button" data-v="recorrente" aria-pressed="${!!a.recorrente}">Plano recorrente (paga a cada consulta)</button>
+          <button type="button" data-v="recorrente" aria-pressed="${!!a.recorrente}">Parcelado (uma parte por mês)</button>
         </div></div>
       <div id="a-parcelas"></div>
       <label class="chk" id="a-rec-box"><input type="checkbox" id="a-rec" ${jaRecebido ? 'checked' : ''}> Já recebi este valor</label>
@@ -251,6 +278,8 @@ export function abrirAtendimento(atend = null, { data, prefill = {}, aoSalvar } 
     atualizar();
   });
   const lerForma = escolha(f, '#a-forma');
+  let mes1 = (a.recorrente && (a.parcelas || []).length > 1) ? mesDaParcela(a, a.parcelas[0], 0) : null; // null = segue a data da venda
+  let qtdParc = (a.recorrente && (a.parcelas || []).length > 1) ? a.parcelas.length : null;
   const lerModo = escolha(f, '#a-modo', () => { parcelas = []; atualizar(); });
 
   /** Monta a lista de parcelas do plano recorrente (uma por consulta). */
@@ -258,22 +287,29 @@ export function abrirAtendimento(atend = null, { data, prefill = {}, aoSalvar } 
     const box = $('#a-parcelas');
     if (lerModo() !== 'recorrente') { box.innerHTML = ''; return; }
     const R = regras(($('#a-data').value || a.data).slice(0, 7));
-    const qtdPadrao = R.consultas[lerTipo()] || 3;
-    if (!parcelas.length) {
+    const n = Math.min(12, Math.max(2, qtdParc || parcelas.length || R.consultas[lerTipo()] || 3));
+    const m1 = mes1 || ($('#a-data').value || a.data).slice(0, 7);
+    if (!parcelas.length || parcelas.length !== n) {
       const total = valorAtual();
-      const base = r2(Math.floor((total / qtdPadrao) * 100) / 100);
-      parcelas = Array.from({ length: qtdPadrao }, (_, i) => ({ n: i + 1, valor: i === qtdPadrao - 1 ? r2(total - base * (qtdPadrao - 1)) : base, pago: false, pagoEm: null }));
+      const base = r2(Math.floor((total / n) * 100) / 100);
+      parcelas = Array.from({ length: n }, (_, i) => ({ n: i + 1, valor: i === n - 1 ? r2(total - base * (n - 1)) : base, pago: false, pagoEm: null }));
     }
     box.innerHTML = `
-      <div class="fld"><span class="l">Parcelas (uma por consulta) · toque para marcar como recebida</span>
+      <div class="par">
+        <div class="fld"><label for="a-nparc">Quantas parcelas</label><input id="a-nparc" type="number" min="2" max="12" inputmode="numeric" value="${n}"></div>
+        <div class="fld"><label for="a-mes1">Primeira parcela em</label><input id="a-mes1" type="month" value="${m1}"></div>
+      </div>
+      <div class="fld"><span class="l">Cada parcela conta no mês dela · toque para marcar como recebida</span>
         <div class="parcelas">${parcelas.map((p, i) => `
-          <button type="button" data-p="${i}" aria-pressed="${p.pago}"><b>${p.n}ª</b><span>${brl(p.valor)}</span><small>${p.pago ? 'recebida' : 'a receber'}</small></button>`).join('')}</div>
+          <button type="button" data-p="${i}" aria-pressed="${p.pago}"><b>${p.n}ª · ${mesPorExtenso(somarMeses(m1, i)).slice(0, 3).toLowerCase()}</b><span>${brl(p.valor)}</span><small>${p.pago ? 'recebida' : 'a receber'}</small></button>`).join('')}</div>
       </div>`;
     box.querySelectorAll('[data-p]').forEach((b) => b.addEventListener('click', () => {
       const p = parcelas[b.dataset.p];
       p.pago = !p.pago; p.pagoEm = p.pago ? isoDia() : null;
       desenharParcelas(); atualizar(false);
     }));
+    box.querySelector('#a-nparc').addEventListener('change', (e) => { qtdParc = Number(e.target.value) || n; parcelas = []; desenharParcelas(); atualizar(false); });
+    box.querySelector('#a-mes1').addEventListener('change', (e) => { mes1 = e.target.value || null; desenharParcelas(); });
   }
 
   function atualizar(refazerParcelas = true) {
@@ -302,14 +338,16 @@ export function abrirAtendimento(atend = null, { data, prefill = {}, aoSalvar } 
     const valor = valorAtual();
     if (!(valor > 0)) { $('#a-erro').textContent = 'Digite o valor cobrado.'; $('#a-valor').focus(); return; }
     const recorrente = lerModo() === 'recorrente';
+    const dataVenda = $('#a-data').value || isoDia();
     let ps;
     if (recorrente) {
       const soma = r2(parcelas.reduce((s, p) => s + p.valor, 0));
-      ps = parcelas.map((p, i) => (i === parcelas.length - 1 ? { ...p, valor: r2(p.valor + valor - soma) } : p));
+      const m1 = mes1 || dataVenda.slice(0, 7);
+      ps = parcelas.map((p, i) => ({ ...p, mes: somarMeses(m1, i), ...(i === parcelas.length - 1 ? { valor: r2(p.valor + valor - soma) } : {}) }));
     } else {
       const rec = $('#a-rec').checked;
       const antes = (a.parcelas || [])[0];
-      ps = [{ n: 1, valor, pago: rec, pagoEm: rec ? (antes?.pagoEm || isoDia()) : null }];
+      ps = [{ n: 1, valor, pago: rec, pagoEm: rec ? (antes?.pagoEm || isoDia()) : null, mes: dataVenda.slice(0, 7) }];
     }
     const tabela = Number(a.valorTabela) || 0;
     const nome = $('#a-pac').value.trim();
@@ -320,7 +358,7 @@ export function abrirAtendimento(atend = null, { data, prefill = {}, aoSalvar } 
       local: lerLocal(), tipo: lerTipo(), forma: lerForma(), recorrente,
       valorTabela: tabela, valor,
       motivoDesconto: tabela && valor < tabela ? $('#a-desc').value.trim() : '',
-      data: $('#a-data').value || isoDia(), nota: $('#a-nota').value.trim(), parcelas: ps,
+      data: dataVenda, nota: $('#a-nota').value.trim(), parcelas: ps,
     });
     // Outros módulos (pacientes) podem reagir a uma venda nova e devolver uma mensagem.
     let aviso = '';
@@ -486,4 +524,19 @@ export function abrirUnificacao() {
     fecharFolha();
     toast(`Pronto ✦ ${marcados.length} ${marcados.length === 1 ? 'conta movida' : 'contas movidas'} para Contas fixas (CNPJ).`);
   };
+}
+
+/** A próxima parcela ainda não recebida de uma venda: { i, valor, mes } ou null. */
+export function proximaParcela(a) {
+  const ps = parcelasDe(a);
+  const i = ps.findIndex((p) => !p.pago);
+  return i < 0 ? null : { i, valor: Number(ps[i].valor) || 0, mes: mesDaParcela(a, ps[i], i), n: ps[i].n, total: ps.length };
+}
+
+/** Marca uma parcela como recebida hoje. */
+export async function receberParcela(a, i) {
+  const parcelas = parcelasDe(a).map((p) => ({ ...p }));
+  if (!parcelas[i] || parcelas[i].pago) return;
+  parcelas[i].pago = true; parcelas[i].pagoEm = isoDia();
+  await dados.salva(COL, { ...a, parcelas });
 }

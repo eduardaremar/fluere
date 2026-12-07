@@ -306,3 +306,17 @@ O Fluere gera um arquivo de agenda (.ics) com alarmes. No iPhone, ao tocar, apar
 - **Uma lista só de contas fixas** (Dinheiro → Gastos → Contas fixas): cada uma é **CPF** (pessoal) ou **CNPJ**. As do CNPJ são os custos fixos do consultório: descontam do ganho líquido sozinhas e aparecem em "Contas do mês" (o "pago" é o mesmo nos dois lugares). As de CPF entram só em "Saiu". Cada conta conta uma vez só.
 - **Unificar os custos antigos:** se as regras do consultório ainda tiverem custos fixos, a aba Consultório mostra um aviso com o botão **"Unificar agora"**. Faça o **backup antes**. O Fluere lista as contas, cria cada uma em Contas fixas (CNPJ, valendo desde janeiro), converte a anuidade anual em valor mensal, **pula as que já existem** (como o INSS) e esvazia o campo antigo.
 - O campo "custos fixos" saiu do formulário de regras do consultório. Ficam lá: percentual de Campo Largo, aluguel de Curitiba, imposto, meta, preços e número de consultas por plano.
+
+## Parcelas contam no mês delas (Dinheiro → Consultório)
+
+- Venda **à vista** conta inteira no mês da venda. Venda **parcelada** conta **uma parte por mês**: um plano de R$ 1.000 em 3 parcelas, vendido em outubro, mostra R$ 333,33 em outubro, R$ 333,33 em novembro e R$ 333,34 em dezembro. Repasse de Campo Largo e imposto também acompanham cada parcela, no mês dela.
+- No formulário da venda, escolha **"Parcelado (uma parte por mês)"**, o número de parcelas e o mês da primeira. Dá para mudar o mês de cada parcela depois.
+- No extrato do mês aparecem as parcelas da venda do mês e, separadas, as **parcelas de vendas de outros meses**, com "parcela 2/3" e "venda de 14/10". Tocar no chip marca aquela parcela como recebida.
+- **"Consulta feita"** na ficha do paciente pergunta se você recebeu a próxima parcela do pacote e marca para você.
+- Vendas parceladas antigas (sem mês nas parcelas) passam a se espalhar mês a mês a partir da data da venda.
+
+## Fechamento e vencimento dos cartões (Dinheiro → Gastos)
+
+- Em **Ajustes** dos gastos, cada cartão tem **"Fecha dia"** e **"Vence dia"**. Porto (fecha 3, vence 5) e Nubank (fecha 10, vence 17) já vêm preenchidos pelo nome.
+- O **Mês da fatura** é sugerido pelo **vencimento**: compra antes do dia do fechamento entra na fatura que vai fechar; no dia do fechamento ou depois, na seguinte. Vale no lançamento e na importação de fatura, e dá para trocar à mão.
+- Cartão sem dias preenchidos conta no mês da compra. Gastos já lançados não mudam sozinhos.

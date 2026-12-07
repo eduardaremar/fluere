@@ -8,7 +8,7 @@
 
 import * as G from '../nucleo/graficos.js';
 import { cabecalho, painel, kpi, abas, icone, areaLimpa } from '../nucleo/ui.js';
-import { brl, r2, esc, normal, isoMes, mesPorExtenso, somarMeses, diaPorExtenso, deIso } from '../nucleo/util.js';
+import { brl, r2, esc, normal, isoMes, mesPorExtenso, somarMeses, diaPorExtenso, diaMes, deIso } from '../nucleo/util.js';
 import * as C from '../modulos/consultorio.js';
 import * as S from '../modulos/gastos.js';
 import * as W from '../modulos/trabalhos.js';
@@ -96,7 +96,7 @@ function consultorio() {
   else if (c.bruto > 0) leituras.push(`<li class="alert"><span class="d"></span><div>De cada R$ 100 que você fatura, <strong>${brl((c.liquido / c.bruto) * 100)}</strong> ficam com você.</div></li>`);
   if (ant.bruto > 0 && c.bruto > 0) {
     const v = Math.round(((c.bruto - ant.bruto) / ant.bruto) * 100);
-    leituras.push(`<li class="alert ${v >= 0 ? 'ok' : 'mid'}"><span class="d"></span><div>O bruto ${v >= 0 ? 'subiu' : 'caiu'} <strong>${Math.abs(v)}%</strong> em relação a ${mesPorExtenso(ant.ym).split(' ')[0].toLowerCase()} (${brl(ant.bruto)}).</div></li>`);
+    leituras.push(`<li class="alert ${v >= 0 ? 'ok' : 'mid'}"><span class="d"></span><div>O bruto ${v === 0 ? 'ficou igual' : v > 0 ? 'subiu' : 'caiu'}${v === 0 ? '' : ` <strong>${Math.abs(v)}%</strong>`} em relação a ${mesPorExtenso(ant.ym).split(' ')[0].toLowerCase()} (${brl(ant.bruto)}).</div></li>`);
   }
 
   const aviso = C.temCustosLegados() ? `<div class="alert warn"><span class="d"></span><div>Seus <b>custos fixos</b> ainda estão nas regras do consultório. Para não contar duas vezes, mova-os para <b>Contas fixas</b> (CNPJ). <button type="button" class="link-mini" data-unificar>Unificar agora</button></div></div>` : '';
@@ -114,7 +114,7 @@ function consultorio() {
         corpo: `
           ${c.bruto ? G.pilha(descontos) : G.pilha([])}
           <div class="linhas">
-            <div class="linha"><span class="tx"><b>Ganho bruto</b><small>${c.atendimentos} atendimentos no mês</small></span><span class="num">${brl(c.bruto)}</span></div>
+            <div class="linha"><span class="tx"><b>Ganho bruto</b><small>${c.atendimentos} ${c.atendimentos === 1 ? "atendimento" : "atendimentos"} no mês</small></span><span class="num">${brl(c.bruto)}</span></div>
             ${c.repasse ? `<div class="linha"><span class="tx"><small><i class="pt" style="background:var(--g2)"></i>Repasse Campo Largo (${String(c.R.pctCampoLargo).replace('.', ',')}%)</small></span><span class="num menos">− ${brl(c.repasse)}</span></div>` : ''}
             ${c.aluguel ? `<div class="linha"><span class="tx"><small><i class="pt" style="background:var(--g3)"></i>Aluguel Curitiba</small></span><span class="num menos">− ${brl(c.aluguel)}</span></div>` : ''}
             ${c.imposto ? `<div class="linha"><span class="tx"><small><i class="pt" style="background:var(--g6)"></i>Imposto / DAS (${String(c.R.pctImposto).replace('.', ',')}%)</small></span><span class="num menos">− ${brl(c.imposto)}</span></div>` : ''}
@@ -153,36 +153,41 @@ function consultorio() {
 function extrato(c) {
   const filtros = [['tudo', 'Tudo'], ['curitiba', 'Curitiba'], ['campolargo', 'Campo Largo'], ['online', 'Online'], ['receber', 'A receber']];
   const q = normal(estado.busca.trim());
-  const lista = c.L.filter((a) => {
+  const itens = c.itens.filter(({ a, p }) => {
     if (['curitiba', 'campolargo', 'online'].includes(estado.filtro) && a.local !== estado.filtro) return false;
-    if (estado.filtro === 'receber' && !(C.aReceberDe(a) > 0)) return false;
+    if (estado.filtro === 'receber' && p.pago) return false;
     if (q && !normal(`${a.paciente} ${C.nomeTipo(a.tipo)} ${C.nomeLocal(a.local)} ${C.nomeForma(a.forma)} ${a.nota || ''}`).includes(q)) return false;
     return true;
   });
+  // vendas feitas neste mês (por dia) e parcelas que vieram de vendas de outros meses
+  const doMesAtual = itens.filter(({ a }) => String(a.data).slice(0, 7) === c.ym);
+  const deOutros = itens.filter(({ a }) => String(a.data).slice(0, 7) !== c.ym);
   const grupos = [];
-  for (const a of lista) {
-    if (!grupos.length || grupos.at(-1).data !== a.data) grupos.push({ data: a.data, itens: [] });
-    grupos.at(-1).itens.push(a);
+  for (const it of doMesAtual) {
+    if (!grupos.length || grupos.at(-1).data !== it.a.data) grupos.push({ data: it.a.data, itens: [] });
+    grupos.at(-1).itens.push(it);
   }
+  const linha = ({ a, p, i }) => {
+    const total = C.parcelasDe(a).length;
+    const outroMes = String(a.data).slice(0, 7) !== c.ym;
+    return `
+        <div class="linha">
+          <span class="marca-area" style="background:${C.LOCAIS.find((l) => l.id === a.local)?.cor}"></span>
+          <button class="tx" data-editar-at="${a.id}" style="text-align:left"><b>${esc(a.paciente || C.nomeTipo(a.tipo))}${total > 1 ? ` · parcela ${p.n}/${total}` : ''}</b>
+            <small>${C.nomeTipo(a.tipo)} · ${C.nomeLocal(a.local)} · ${C.nomeForma(a.forma)}${outroMes ? ` · venda de ${diaMes(a.data)}` : (total > 1 ? ` · total ${brl(a.valor)}` : '')}${a.motivoDesconto ? ` · desconto: ${esc(a.motivoDesconto)}` : ''}</small></button>
+          <span class="chips" style="flex-direction:column;align-items:flex-end;gap:4px"><span class="num" style="font-weight:600">${brl(p.valor)}</span>
+            <button class="chip ${p.pago ? 'pos' : 'neg'}" data-receber="${a.id}" data-parc="${i}">${p.pago ? 'recebido' : 'a receber'}</button></span>
+        </div>`;
+  };
   return `
     <input class="busca" type="search" id="busca-ext" placeholder="Buscar paciente, tipo ou forma de pagamento" value="${esc(estado.busca)}" autocomplete="off">
     <div class="filtros">${filtros.map(([v, n]) => `<button class="chip ${estado.filtro === v ? 'acc' : ''}" data-filtro="${v}">${n}</button>`).join('')}
       <span style="flex:1"></span><button class="btn pri" data-novo-at>${icone.soma(16)} Atendimento</button></div>
-    ${lista.length ? grupos.map((g) => `
+    ${itens.length ? `${grupos.map((g) => `
       <div class="dia-ext">${diaPorExtenso(deIso(g.data))}</div>
-      <div class="linhas">${g.itens.map((a) => {
-        const falta = C.aReceberDe(a), total = (a.parcelas || []).length, pagas = (a.parcelas || []).filter((p) => p.pago).length;
-        const estadoTxt = falta > 0 ? (total > 1 ? `${pagas}/${total} pagas` : 'a receber') : 'recebido';
-        return `
-        <div class="linha">
-          <span class="marca-area" style="background:${C.LOCAIS.find((l) => l.id === a.local)?.cor}"></span>
-          <button class="tx" data-editar-at="${a.id}" style="text-align:left"><b>${esc(a.paciente || C.nomeTipo(a.tipo))}</b>
-            <small>${C.nomeTipo(a.tipo)} · ${C.nomeLocal(a.local)} · ${C.nomeForma(a.forma)}${a.motivoDesconto ? ` · desconto: ${esc(a.motivoDesconto)}` : ''}</small></button>
-          <span class="chips" style="flex-direction:column;align-items:flex-end;gap:4px"><span class="num" style="font-weight:600">${brl(a.valor)}</span>
-            <button class="chip ${falta > 0 ? 'neg' : 'pos'}" data-receber="${a.id}">${estadoTxt}</button></span>
-        </div>`;
-      }).join('')}</div>`).join('')
-      : `<div class="vazio">${c.L.length ? 'Nada com esse filtro.' : 'Nenhum atendimento lançado neste mês. Toque em “+ Atendimento” ✦'}</div>`}`;
+      <div class="linhas">${g.itens.map(linha).join('')}</div>`).join('')}
+      ${deOutros.length ? `<div class="dia-ext">Parcelas de vendas de outros meses</div><div class="linhas">${deOutros.map(linha).join('')}</div>` : ''}`
+      : `<div class="vazio">${c.itens.length ? 'Nada com esse filtro.' : 'Nenhum atendimento ou parcela neste mês. Toque em “+ Atendimento” ✦'}</div>`}`;
 }
 
 function ligarConsultorio(el) {
@@ -194,7 +199,7 @@ function ligarConsultorio(el) {
     else if (b.dataset.regras !== undefined) C.abrirRegras({ ym: estado.mes });
     else if (b.dataset.novoAt !== undefined) C.abrirAtendimento(null, { data: estado.mes === isoMes() ? undefined : `${estado.mes}-01` });
     else if (b.dataset.editarAt) C.abrirAtendimento(acha(b.dataset.editarAt));
-    else if (b.dataset.receber) await C.alternarRecebido(acha(b.dataset.receber));
+    else if (b.dataset.receber) await C.alternarRecebido(acha(b.dataset.receber), b.dataset.parc !== undefined ? Number(b.dataset.parc) : undefined);
     else if (b.dataset.conta) await C.alternarConta(estado.mes, b.dataset.conta);
     else if (b.dataset.filtro) { estado.filtro = b.dataset.filtro; redesenhar(); }
   });

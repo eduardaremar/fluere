@@ -53,6 +53,26 @@ export function config() {
 }
 export const meios = () => [...config().cartoes, ...OUTROS_MEIOS];
 export const nomeMeio = (id) => meios().find((m) => m.id === id)?.nome ?? id ?? '';
+/* ---------- fechamento e vencimento dos cartões ---------- */
+// Dias já conhecidos, usados enquanto não houver outros salvos em Ajustes.
+const FATURAS_CONHECIDAS = [[/porto/i, 3, 5], [/nubank/i, 10, 17]];
+export function datasDoCartao(c) {
+  if (!c) return null;
+  if (c.fecha !== undefined) return c.fecha && c.vence ? { fecha: c.fecha, vence: c.vence } : null;
+  const p = FATURAS_CONHECIDAS.find(([nome]) => nome.test(c.nome ?? ''));
+  return p ? { fecha: p[1], vence: p[2] } : null;
+}
+const cartao = (meio) => config().cartoes.find((c) => c.id === meio);
+/**
+ * Mês em que o gasto deve contar: o mês em que a fatura dele vence.
+ * Compra no dia do fechamento ou depois entra na fatura seguinte. Fora do cartão, é o mês da compra.
+ */
+export function mesSugerido(data, meio) {
+  const ym = data.slice(0, 7), d = datasDoCartao(cartao(meio));
+  if (!d) return ym;
+  const fechaEm = Number(data.slice(8, 10)) < d.fecha ? ym : somarMeses(ym, 1);
+  return d.vence > d.fecha ? fechaEm : somarMeses(fechaEm, 1);
+}
 const numBR = (v) => (v == null || v === '' || v === 0 ? '' : r2(v).toFixed(2).replace('.', ',').replace(/,00$/, ''));
 
 /* ---------- leitura e cálculos ---------- */
@@ -181,6 +201,7 @@ export function abrirGasto(gasto = null, { mes, prefill = {} } = {}) {
         <div class="fld"><label for="g-data">Data da compra</label><input id="g-data" type="date" value="${esc(g.data)}"></div>
         <div class="fld"><label for="g-mes">Mês da fatura</label><input id="g-mes" type="month" value="${esc(g.mes)}"></div>
       </div>
+      <div class="dica" id="g-mes-dica" hidden><span></span></div>
       ${novo ? `<div class="fld"><label for="g-parc">Parcelas</label>
         <select id="g-parc">${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((n) => `<option value="${n}">${n === 1 ? 'À vista (1x)' : `${n}x`}</option>`).join('')}</select>
         <small id="g-parc-info">O valor digitado é o total da compra.</small></div>` : (parcelado ? `<div class="previa">Parcela ${g.parcela} de ${g.parcelas}. Para mudar as outras, edite cada uma.</div>` : '')}
@@ -192,12 +213,20 @@ export function abrirGasto(gasto = null, { mes, prefill = {} } = {}) {
 
   const $ = (s) => f.querySelector(s);
   const lerConta = escolha(f, '#g-conta', (c) => { $('#g-cat').innerHTML = opcoesCat(cfg.categorias[c], $('#g-cat').value); if (!cfg.categorias[c].includes($('#g-cat').value)) $('#g-cat').value = 'Outros'; });
-  const lerMeio = escolha(f, '#g-meio');
+  const lerMeio = escolha(f, '#g-meio', () => sugerirMes());
   $('[data-fechar]').onclick = fecharFolha;
-  // A data da compra sugere o mês da fatura (se ainda não mexeu nele)
-  let mesTocado = !novo;
+  // A data da compra e o cartão sugerem o mês da fatura (se ainda não mexeu nele)
+  let mesTocado = !novo, dataTocada = false;
+  function sugerirMes() {
+    const data = $('#g-data').value || isoDia(), c = cartao(lerMeio()), d = datasDoCartao(c);
+    const sugerido = mesSugerido(data, lerMeio());
+    $('#g-mes-dica').hidden = !(novo && d);
+    if (d) $('#g-mes-dica span').textContent = `${c.nome} fecha dia ${d.fecha} e vence dia ${d.vence}: esta compra entra na fatura de ${mesPorExtenso(sugerido).toLowerCase().replace(" ", " de ")}.`;
+    if (!mesTocado) $('#g-mes').value = d || dataTocada ? sugerido : g.mes;
+  }
   $('#g-mes').addEventListener('input', () => { mesTocado = true; });
-  $('#g-data').addEventListener('change', () => { if (!mesTocado && $('#g-data').value) $('#g-mes').value = $('#g-data').value.slice(0, 7); });
+  $('#g-data').addEventListener('change', () => { dataTocada = true; sugerirMes(); });
+  sugerirMes();
   const atualizarParc = () => {
     const n = Number($('#g-parc')?.value || 1), v = lerValor($('#g-valor').value);
     if ($('#g-parc-info')) $('#g-parc-info').textContent = n > 1 && Number.isFinite(v) ? `${n} parcelas de ${brl(v / n)}, uma em cada fatura a partir do mês escolhido.` : 'O valor digitado é o total da compra.';
@@ -310,11 +339,17 @@ export function abrirFixa(fixa = null) {
 
 export function abrirConfigGastos() {
   const cfg = config();
+  const linhaCartao = (c, rotulo) => {
+    const d = datasDoCartao(c);
+    return `<div class="k-cartao"><div class="fld"><input class="k-nome" data-id="${esc(c.id)}" value="${esc(c.nome)}" aria-label="${rotulo}" placeholder="Ex.: Nubank"></div>
+      <div class="par"><div class="fld"><label>Fecha dia<input class="k-fecha" inputmode="numeric" maxlength="2" value="${d?.fecha ?? ''}"></label></div>
+        <div class="fld"><label>Vence dia<input class="k-vence" inputmode="numeric" maxlength="2" value="${d?.vence ?? ''}"></label></div></div></div>`;
+  };
   const f = abrirFolha(`
     <h3>Ajustes dos <em>gastos</em></h3>
     <form id="f-cfg" novalidate>
       <div class="rot acc">Seus cartões</div>
-      <div id="k-lista">${cfg.cartoes.map((c, i) => `<div class="fld"><input class="k-nome" data-id="${esc(c.id)}" value="${esc(c.nome)}" aria-label="Nome do cartão ${i + 1}" placeholder="Ex.: Nubank"></div>`).join('')}</div>
+      <div id="k-lista">${cfg.cartoes.map((c, i) => linhaCartao(c, `Nome do cartão ${i + 1}`)).join('')}</div>
       <button type="button" class="link-mini" id="k-mais">+ adicionar cartão</button>
       <div class="rot acc" style="margin-top:16px">Metas (valem todo mês)</div>
       <div class="par">
@@ -329,7 +364,16 @@ export function abrirConfigGastos() {
     </form>`);
   const $ = (s) => f.querySelector(s);
   $('[data-fechar]').onclick = fecharFolha;
-  $('#k-mais').onclick = () => $('#k-lista').insertAdjacentHTML('beforeend', `<div class="fld"><input class="k-nome" data-id="${novoId()}" placeholder="Nome do cartão"></div>`);
+  $('#k-mais').onclick = () => $('#k-lista').insertAdjacentHTML('beforeend', linhaCartao({ id: novoId(), nome: '' }, 'Nome do novo cartão'));
+  // nome de cartão conhecido preenche os dias, se ainda não foram digitados
+  $('#k-lista').addEventListener('input', (e) => {
+    const linha = e.target.closest('.k-cartao');
+    if (!e.target.classList.contains('k-nome')) { linha.dataset.digitado = '1'; return; }
+    if (linha.dataset.digitado) return;
+    const d = datasDoCartao({ nome: e.target.value });
+    linha.querySelector('.k-fecha').value = d?.fecha ?? '';
+    linha.querySelector('.k-vence').value = d?.vence ?? '';
+  });
   $('#f-cfg').onsubmit = async (ev) => {
     ev.preventDefault();
     const lista = (s) => [...new Set(s.split(/[,\n]/).map((x) => x.trim()).filter(Boolean))];
@@ -337,7 +381,11 @@ export function abrirConfigGastos() {
     const cpf = lista($('#c-cpf').value), cnpj = lista($('#c-cnpj').value);
     if (!cpf.includes('Outros')) cpf.push('Outros');
     if (!cnpj.includes('Outros')) cnpj.push('Outros');
-    const cartoes = [...f.querySelectorAll('.k-nome')].map((i) => ({ id: i.dataset.id, nome: i.value.trim() })).filter((c) => c.nome);
+    const dia = (el) => { const n = parseInt(el.value, 10); return n >= 1 && n <= 31 ? n : 0; };
+    const cartoes = [...f.querySelectorAll('.k-cartao')].map((el) => {
+      const nome = el.querySelector('.k-nome');
+      return { id: nome.dataset.id, nome: nome.value.trim(), fecha: dia(el.querySelector('.k-fecha')), vence: dia(el.querySelector('.k-vence')) };
+    }).filter((c) => c.nome);
     await dados.salvaConfig('gastosConfig', { cartoes: cartoes.length ? cartoes : CARTOES_PADRAO, categorias: { CPF: cpf, CNPJ: cnpj }, limite: num('#c-lim'), metaSobra: num('#c-sobra') });
     fecharFolha();
     toast('Ajustes salvos ✦');
@@ -457,7 +505,7 @@ function conferirImportacao(itens, ehOfx) {
     <h3>Importar <em>fatura</em></h3>
     <p class="sub" id="i-sub"></p>
     <div class="par">
-      <div class="fld"><label for="i-mes">Mês da fatura</label><input id="i-mes" type="month" value="${maxData.slice(0, 7)}"></div>
+      <div class="fld"><label for="i-mes">Mês da fatura</label><input id="i-mes" type="month" value="${mesSugerido(maxData, meios()[0].id)}"></div>
       <div class="fld"><label for="i-meio">Como pagou</label><select id="i-meio">${meios().map((m) => `<option value="${esc(m.id)}">${esc(m.nome)}</option>`).join('')}</select></div>
     </div>
     <label class="chk"><input type="checkbox" id="i-inv"> Os gastos neste arquivo aparecem com sinal ${gastoNegativo ? 'positivo' : 'negativo'} (inverter)</label>
@@ -479,6 +527,11 @@ function conferirImportacao(itens, ehOfx) {
       </div>`).join('');
   };
   desenhar();
+
+  // o cartão escolhido sugere o mês da fatura (se ainda não mexeu nele)
+  let mesImpTocado = false;
+  $('#i-mes').addEventListener('input', () => { mesImpTocado = true; });
+  $('#i-meio').addEventListener('change', () => { if (!mesImpTocado) $('#i-mes').value = mesSugerido(maxData, $('#i-meio').value); });
 
   $('#i-inv').onchange = () => { gastoNegativo = !gastoNegativo; rows = linhas(); desenhar(); };
   $('#i-lista').addEventListener('change', (e) => {

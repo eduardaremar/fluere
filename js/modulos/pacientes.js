@@ -20,7 +20,7 @@ import * as dados from '../nucleo/dados.js';
 import * as avisos from '../nucleo/avisos.js';
 import * as C from './consultorio.js';
 import { abrirFolha, fecharFolha, toast, confirmar, icone } from '../nucleo/ui.js';
-import { esc, normal, brl, isoDia, deIso, somarDias, segundaDaSemana, diasDaSemana, diaMes, NOMES_DIAS } from '../nucleo/util.js';
+import { esc, normal, brl, isoDia, deIso, somarDias, segundaDaSemana, diasDaSemana, diaMes, mesPorExtenso, NOMES_DIAS } from '../nucleo/util.js';
 
 const COL = 'pacientes';
 const COL_K = 'pacotes';
@@ -330,6 +330,8 @@ export function abrirConsultaFeita(id = null) {
 
   const k = s.k;
   const ultima = restante(k) === 1;
+  const venda = C.todos().find((x) => x.id === k.atendimentoId);
+  const par = venda ? C.proximaParcela(venda) : null; // a próxima parcela ainda não recebida desta venda
   const f = abrirFolha(`
     <h3>Consulta <em>feita</em></h3>
     <p class="sub"><strong>${esc(p.nome)}</strong> · ${curtoTipo(k.tipo)} · vai ficar <strong>${usadas(k) + 1} de ${k.total}</strong>.</p>
@@ -342,6 +344,7 @@ export function abrirConsultaFeita(id = null) {
             <div class="fld"><label for="cf-hora">Hora</label><input id="cf-hora" type="time"></div>
           </div>
           <p class="sub" style="margin-top:-6px">Preencha se já marcou com o paciente. Pode deixar em branco.</p>`}
+      ${par ? `<label class="chk"><input type="checkbox" id="cf-rec" checked> ${par.total > 1 ? `Recebi a parcela ${par.n} de ${par.total}` : 'Recebi o valor desta venda'} (${brl(par.valor)} · ${mesPorExtenso(par.mes)})</label>` : ''}
       <div class="acts"><button type="button" class="btn sec" data-fechar>Cancelar</button><button type="submit" class="btn pri">Registrar</button></div>
     </form>`);
   const $ = (q) => f.querySelector(q);
@@ -353,7 +356,8 @@ export function abrirConsultaFeita(id = null) {
       proxima: ultima ? '' : $('#cf-prox').value,
       hora: ultima ? '' : $('#cf-hora').value,
     });
-    toast(feito && restante(feito) === 0 ? 'Pacote concluído ✦ Hora de oferecer a renovação.' : `Consulta registrada ✦ ${usadas(feito)} de ${feito.total}.`);
+    if (par && $('#cf-rec')?.checked) await C.receberParcela(venda, par.i);
+    toast(feito && restante(feito) === 0 ? 'Pacote concluído ✦ Hora de oferecer a renovação.' : `Consulta registrada ✦ ${usadas(feito)} de ${feito.total}${par && $('#cf-rec')?.checked ? ' · parcela recebida' : ''}.`);
     abrirFicha(id);
   };
 }
@@ -409,8 +413,9 @@ export function abrirFicha(id) {
         <div class="rot">Pacote em andamento</div>
         ${s.ativo ? `
           <div class="ficha-linha"><b>${C.nomeTipo(s.k.tipo)} · ${usadas(s.k)} de ${s.k.total}</b>
-            <span class="chip ${s.acabando ? 'mid' : ''}">${s.restantes === 1 ? 'falta 1 consulta' : `faltam ${s.restantes}`}</span></div>
+            <span class="chip ${s.acabando ? 'mid' : ''}">${restante(s.k) === 1 ? 'falta 1 consulta' : `faltam ${restante(s.k)}`}</span></div>
           ${bolinhas(s.k)}
+          ${s.restantes > restante(s.k) ? `<small class="sub" style="display:block;margin-top:8px">Este paciente tem outros pacotes abertos, com mais ${s.restantes - restante(s.k)} ${s.restantes - restante(s.k) === 1 ? 'consulta' : 'consultas'} (veja em “Todos os pacotes”).</small>` : ''}
           <button type="button" class="btn pri" data-acao="feita" style="width:100%;margin-top:12px">${icone.check(16)} Consulta feita</button>`
           : '<div class="vazio" style="text-align:left;padding:4px 0">Sem pacote com consultas a fazer.</div>'}
       </div>
@@ -425,7 +430,7 @@ export function abrirFicha(id) {
         <div class="rot">Pagamentos</div>
         ${pagamentos.length ? `<div class="linhas">${pagamentos.map((a) => `
           <div class="linha">
-            <button type="button" class="tx" data-at="${a.id}"><b>${esc(curtoTipo(a.tipo))} · ${brl(a.valor)}</b><small>${diaMes(a.data)} · ${esc(C.nomeForma(a.forma))}</small></button>
+            <button type="button" class="tx" data-at="${a.id}"><b>${esc(curtoTipo(a.tipo))} · ${brl(a.valor)}</b><small>${diaMes(a.data)} · ${esc(C.nomeForma(a.forma))}${C.parcelasDe(a).length > 1 ? ` · ${C.parcelasDe(a).filter((x) => x.pago).length}/${C.parcelasDe(a).length} parcelas` : ''}</small></button>
             ${semPacote(a) ? `<button type="button" class="link-mini" data-abrir-pacote="${a.id}">Abrir pacote</button>` : ''}
             ${C.aReceberDe(a) > 0 ? `<span class="chip neg">a receber ${brl(C.aReceberDe(a))}</span>` : '<span class="chip pos">pago</span>'}
           </div>`).join('')}</div>` : '<div class="vazio" style="text-align:left;padding:4px 0">Nenhuma venda lançada para este paciente.</div>'}

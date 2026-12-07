@@ -9,7 +9,7 @@
    ARQUIVOS e aumente o número da VERSAO.
    ========================================================= */
 
-const VERSAO = 'fluere-v26';
+const VERSAO = 'fluere-v29';
 
 const ARQUIVOS = [
   './',
