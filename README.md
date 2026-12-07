@@ -320,3 +320,9 @@ O Fluere gera um arquivo de agenda (.ics) com alarmes. No iPhone, ao tocar, apar
 - Em **Ajustes** dos gastos, cada cartão tem **"Fecha dia"** e **"Vence dia"**. Porto (fecha 3, vence 5) e Nubank (fecha 10, vence 17) já vêm preenchidos pelo nome.
 - O **Mês da fatura** é sugerido pelo **vencimento**: compra antes do dia do fechamento entra na fatura que vai fechar; no dia do fechamento ou depois, na seguinte. Vale no lançamento e na importação de fatura, e dá para trocar à mão.
 - Cartão sem dias preenchidos conta no mês da compra. Gastos já lançados não mudam sozinhos.
+
+### Ajustar o mês de vários gastos de uma vez
+
+- Se houver gastos de cartão no mês errado, a aba **Gastos** mostra um aviso com **"Conferir e ajustar"**.
+- A lista mostra cada gasto, de qual mês para qual vai. Desmarque o que quiser manter. Linhas que parecem parcela de fatura importada vêm desmarcadas.
+- Só muda o mês em que o gasto conta; nada é apagado. Faça o **backup** antes.

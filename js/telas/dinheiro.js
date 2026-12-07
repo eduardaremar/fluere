@@ -235,8 +235,10 @@ function gastos() {
   const pagos = S.fixasPagas(estado.mes);
   const cores = s.categorias.map((c, i) => ({ ...c, cor: G.CORES[i % G.CORES.length] }));
   const dicas = S.dicas(estado.mes);
+  const aAjustar = S.mesesParaAjustar().length;
 
   return `
+    ${aAjustar ? `<div class="alert warn"><span class="d"></span><div><b>${aAjustar} ${aAjustar === 1 ? 'gasto de cartão pode estar' : 'gastos de cartão podem estar'}</b> no mês errado, pelo fechamento da fatura. <button type="button" class="link-mini" data-ajustar-meses>Conferir e ajustar</button></div></div>` : ''}
     <div class="grade g-kpi">
       ${kpi({ rot: 'Gasto no mês', valor: curto(s.total), sub: s.limite ? `limite de ${brl(s.limite)}` : '<button class="link-mini" data-cfg-g>definir limite</button>', extra: s.pctLimite == null ? '' : G.trilho(s.pctLimite, s.pctLimite >= 100 ? 'var(--neg-forte)' : s.pctLimite >= 80 ? 'var(--g3)' : 'var(--g4)'), classe: 'quente' })}
       ${kpi({ rot: 'CPF', valor: curto(s.cpf), sub: `${pct(s.cpf, s.total)}% do total`, classe: 'rosa' })}
@@ -288,6 +290,7 @@ function ligarGastos(el) {
     if (d.novoG !== undefined) S.abrirGasto(null, { mes: estado.mes });
     else if (d.editarG) S.abrirGasto(acha(d.editarG));
     else if (d.importar !== undefined) S.abrirImportacao();
+    else if (d.ajustarMeses !== undefined) S.abrirAjusteDeMeses();
     else if (d.trocarG) await S.trocarConta(acha(d.trocarG));
     else if (d.confirmarG) await S.confirmarGasto(acha(d.confirmarG));
     else if (d.filtroG) { estado.filtroG = d.filtroG; redesenhar(); }

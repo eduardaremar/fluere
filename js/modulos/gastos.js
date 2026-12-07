@@ -173,6 +173,59 @@ const botoes = (lista, atual) => lista.map((x) => `<button type="button" data-v=
 const opcoesCat = (lista, atual) => lista.map((c) => `<option ${c === atual ? 'selected' : ''}>${esc(c)}</option>`).join('');
 
 /* =========================================================
+   AJUSTAR EM LOTE O MÊS DA FATURA (gastos de cartão já lançados)
+   Gasto novo já sai com "mesOk" (o mês foi visto no formulário).
+   ========================================================= */
+
+const PARECE_PARCELA = /parc(ela)?\b|\b\d{1,2}\s*\/\s*\d{1,2}\b/i;
+const emMeses = (ym) => Number(ym.slice(0, 4)) * 12 + Number(ym.slice(5, 7));
+
+/** Gastos de cartão cujo mês não bate com o vencimento. `duvida` = melhor olhar antes de mudar. */
+export function mesesParaAjustar() {
+  return todos()
+    .filter((g) => !g.mesOk && g.data && datasDoCartao(cartao(g.meio)))
+    .map((g) => {
+      const certo = somarMeses(mesSugerido(g.data, g.meio), g.grupo ? (g.parcela || 1) - 1 : 0);
+      // parcela vinda de fatura importada traz a data da compra original: não dá para calcular
+      const duvida = (!g.grupo && PARECE_PARCELA.test(g.desc)) || Math.abs(emMeses(certo) - emMeses(g.mes)) > 1;
+      return { g, certo, duvida };
+    })
+    .filter((x) => x.certo !== x.g.mes)
+    .sort((a, b) => b.g.data.localeCompare(a.g.data));
+}
+
+export function abrirAjusteDeMeses() {
+  const lista = mesesParaAjustar();
+  if (!lista.length) { toast('Os meses das faturas já estão certos ✦'); return; }
+  const curtoMes = (ym) => mesPorExtenso(ym).split(' ')[0].slice(0, 3).toLowerCase() + '/' + ym.slice(2, 4);
+  const f = abrirFolha(`
+    <h3>Ajustar o <em>mês da fatura</em></h3>
+    <p class="sub">Confira antes de aplicar. Desmarque o que estiver com a data da compra errada ou que você quer deixar como está. Nada é apagado: só muda o mês em que o gasto conta.</p>
+    <div class="import-lista">${lista.map((x) => `
+      <div class="imp-linha">
+        <label class="imp-top"><input type="checkbox" class="a-chk" data-id="${esc(x.g.id)}" ${x.duvida ? '' : 'checked'}>
+          <span class="imp-desc">${esc(x.g.desc)}<small>${x.g.data.split('-').reverse().slice(0, 2).join('/')} · ${esc(nomeMeio(x.g.meio))} · de ${curtoMes(x.g.mes)} para <b>${curtoMes(x.certo)}</b>${x.duvida ? ' · parece parcela, confira' : ''}</small></span>
+          <span class="num">${brl(x.g.valor)}</span></label>
+      </div>`).join('')}</div>
+    <div class="acts"><button type="button" class="btn sec" data-fechar>Cancelar</button><button type="button" class="btn pri" id="a-ok"></button></div>`);
+  const ok = f.querySelector('#a-ok');
+  const contar = () => {
+    const n = f.querySelectorAll('.a-chk:checked').length;
+    ok.textContent = n ? `Ajustar ${n} ${n === 1 ? 'gasto' : 'gastos'}` : 'Deixar como está';
+  };
+  f.querySelector('.import-lista').addEventListener('change', contar);
+  contar();
+  f.querySelector('[data-fechar]').onclick = fecharFolha;
+  ok.onclick = async () => {
+    const marcados = new Set([...f.querySelectorAll('.a-chk:checked')].map((c) => c.dataset.id));
+    ok.disabled = true; ok.textContent = 'Ajustando…';
+    for (const x of lista) await dados.salva(COL, { ...x.g, mes: marcados.has(x.g.id) ? x.certo : x.g.mes, mesOk: true });
+    fecharFolha();
+    toast(marcados.size ? `${marcados.size} ${marcados.size === 1 ? 'gasto ajustado' : 'gastos ajustados'} ✦` : 'Mantidos como estavam.');
+  };
+}
+
+/* =========================================================
    FORMULÁRIO DO GASTO
    ========================================================= */
 
@@ -240,7 +293,7 @@ export function abrirGasto(gasto = null, { mes, prefill = {} } = {}) {
     if (!Number.isFinite(valor) || valor === 0) { $('#g-erro').textContent = 'Digite um valor válido.'; $('#g-valor').focus(); return; }
     const desc = $('#g-desc').value.trim();
     if (!desc) { $('#g-erro').textContent = 'Escreva uma descrição.'; $('#g-desc').focus(); return; }
-    const base = { ...g, desc, conta: lerConta(), cat: $('#g-cat').value, meio: lerMeio(), data: $('#g-data').value || isoDia(), revisar: $('#g-rev').checked };
+    const base = { ...g, desc, conta: lerConta(), cat: $('#g-cat').value, meio: lerMeio(), data: $('#g-data').value || isoDia(), revisar: $('#g-rev').checked, mesOk: true };
     const mesFatura = $('#g-mes').value || isoMes();
     const n = Number($('#g-parc')?.value || 1);
     if (novo && n > 1) {
@@ -548,7 +601,7 @@ function conferirImportacao(itens, ehOfx) {
     const escolhidas = rows.filter((r) => r.marcada !== false && !r.repetido);
     if (!escolhidas.length) { $('#i-erro').textContent = 'Nenhum lançamento marcado para importar.'; return; }
     $('#i-ok').disabled = true; $('#i-ok').textContent = 'Importando…';
-    for (const r of escolhidas) await dados.salva(COL, { desc: r.desc, valor: r.valor, conta: r.conta, cat: r.cat, data: r.data, mes, meio, revisar: false });
+    for (const r of escolhidas) await dados.salva(COL, { desc: r.desc, valor: r.valor, conta: r.conta, cat: r.cat, data: r.data, mes, meio, revisar: false, mesOk: true });
     fecharFolha();
     toast(`${escolhidas.length} gastos importados ✦`);
   };
